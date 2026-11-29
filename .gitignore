@@ -35,7 +35,11 @@ build/
 # Write lock and status lines
 data/write.lock
 data/.lockdir
+data/*.lock
+data/*.job
 data/status/
+data/models/
+data/mlb_extra/
 
 # Optional local database snapshots (scripts/backup_db.py)
 backups/

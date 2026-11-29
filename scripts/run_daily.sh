@@ -40,9 +40,14 @@ fi
 rc=$?
 if [ "$rc" -eq 0 ]; then
   mkdir -p "$REPO/backups"
-  nice -n 19 "$PY" "$REPO/scripts/backup_db.py" \
+  if nice -n 19 "$PY" "$REPO/scripts/backup_db.py" \
     --db "$DB" --dir "$REPO/backups" --keep 1 \
-    >>"$REPO/backups/backup.log" 2>&1 || echo "backup failed (see backups/backup.log)"
+    >>"$REPO/backups/backup.log" 2>&1; then
+    "$REPO/scripts/upload_backup_gdrive.sh" "$REPO/backups" \
+      >>"$REPO/backups/backup.log" 2>&1 || echo "gdrive upload failed (see backups/backup.log)"
+  else
+    echo "backup failed (see backups/backup.log)"
+  fi
 else
   echo "daily update failed (exit $rc); skipping backup"
 fi

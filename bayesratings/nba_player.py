@@ -434,12 +434,17 @@ def build_matrix(X, version):
         base = sorted(set(diff_feature_names()) - set(CTX_COLS))
         base = [c[2:] for c in base if c.startswith("d_")]
     M = pd.DataFrame({f"d_{b}": X[f"h_{version}_{b}"] - X[f"a_{version}_{b}"] for b in base})
-    ctx = pd.DataFrame({
+    import os
+    ctx_dict = {
         "h_b2b": (X.h_rest == 1).astype(int),
         "a_b2b": (X.a_rest == 1).astype(int),
         "rest_d": X.h_rest.clip(1, 4) - X.a_rest.clip(1, 4),
         "neutral": X.neutral_site.fillna(0).astype(int),
-    })
+    }
+    if os.environ.get("BAYESRATINGS_USE_TRAVEL", "0") == "1" and "h_travel_km" in X.columns:
+        ctx_dict["d_travel_km"] = (X["h_travel_km"].fillna(0.0) - X["a_travel_km"].fillna(0.0)) / 1000.0
+        ctx_dict["d_tz_shift"] = X["h_tz_shift_hours"].fillna(0.0) - X["a_tz_shift_hours"].fillna(0.0)
+    ctx = pd.DataFrame(ctx_dict)
     id_cols = [c for c in ("espn_event_id", "season", "game_date", "y", "margin") if c in X.columns]
     M = pd.concat([X[id_cols].reset_index(drop=True), M, ctx], axis=1)
     M["train_ok"] = pd.to_datetime(X["game_date"]).reset_index(drop=True) >= pd.Timestamp(TRAIN_FROM)
@@ -495,8 +500,11 @@ def fit_matrix(M, fit_date, columns=None):
     y = tr["y"].to_numpy(int)
     if len(set(y.tolist())) < 2 or min(np.bincount(y)) < 5:
         raise RuntimeError("training labels need at least 5 games of each class")
+    X_tr = tr[cols].to_numpy(float)
     mdl = make_estimator()
-    mdl.fit(tr[cols].to_numpy(float), y)
+    mdl.fit(X_tr, y)
+    from . import hgb_blend
+    hgb_blend.fit_and_save("nba", X_tr, y)
     packed = _pack_estimator(mdl, cols)
     packed["n_games"] = int(len(tr))
     packed["train_dates"] = [str(d)[:10] for d in pd.to_datetime(tr["game_date"])]
@@ -518,7 +526,9 @@ def predict_stored(fit, X):
     scale = np.where(scale == 0, 1.0, scale)
     z = (X - mean) / scale
     logit = fit["intercept"] + z @ np.asarray(fit["coef"], float)
-    return 1.0 / (1.0 + np.exp(-logit))
+    p_ridge = 1.0 / (1.0 + np.exp(-logit))
+    from . import hgb_blend
+    return hgb_blend.blend("nba", X, p_ridge)
 
 
 # Optional one-player minutes edit. The rate edge is shrunk by the minutes
